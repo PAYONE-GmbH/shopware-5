@@ -1089,6 +1089,7 @@ class Shopware_Plugins_Frontend_MoptPaymentPayone_Bootstrap extends Shopware_Com
         $this->getInstallHelper()->checkAndAddGooglePayAllowCardOptions();
         $this->getInstallHelper()->checkAndAddGooglePayButtonOptions();
         $this->getInstallHelper()->checkAndAddGooglePayMerchantIdandName();
+        $this->getInstallHelper()->checkAndAddGooglePayCountryCode();
     }
 
     private function addMenuTranslations(){
