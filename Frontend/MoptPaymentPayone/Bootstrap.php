@@ -539,7 +539,8 @@ class Shopware_Plugins_Frontend_MoptPaymentPayone_Bootstrap extends Shopware_Com
             // Backend
             new BackendPayment($container),
             new BackendRiskManagement($container),
-            new BackendOrder($container)
+            new BackendOrder($container),
+            new \Shopware\Plugins\MoptPaymentPayone\Subscribers\BackendUpdateNotice($container, $this->Path())
         ];
         foreach ($subscribers as $subscriber) {
             $this->Application()->Events()->addSubscriber($subscriber);
