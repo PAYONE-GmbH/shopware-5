@@ -295,7 +295,11 @@ class Shopware_Controllers_Frontend_MoptAjaxPayone extends Enlight_Controller_Ac
         $paymentData['mopt_payone__cc_cardholder'] = $this->Request()->getPost('mopt_payone__cc_cardholder');
 
 
-        $actualPaymentId = $paymentData['mopt_payone__cc_paymentid'];
+        $actualPaymentId = (int) $paymentData['mopt_payone__cc_paymentid'];
+        if (empty($userId) || !$this->isAllowedCreditcardPayment($actualPaymentId)) {
+            $this->Response()->setHttpResponseCode(400);
+            return;
+        }
         Shopware()->Container()->get('MoptPayoneMain')->getPaymentHelper()->saveCreditcardPaymentData($userId, $paymentData);
 
         $userData = $this->admin->sGetUserData();
@@ -309,9 +313,27 @@ class Shopware_Controllers_Frontend_MoptAjaxPayone extends Enlight_Controller_Ac
         $sqlPayment = "UPDATE s_user SET paymentID = ? WHERE id = ?";
         Shopware()->Db()->query($sqlPayment, [$actualPaymentId, (int)$userId]);
 
-        $sql = "UPDATE s_user_attributes SET `mopt_payone_creditcard_initial_payment` = ? WHERE id = ?";
+        $sql = "UPDATE s_user_attributes SET `mopt_payone_creditcard_initial_payment` = ? WHERE userID = ?";
         Shopware()->Db()->query($sql, [0, (int)$userId]);
 
+    }
+
+    /**
+     * Only an active PAYONE credit card payment may be set (Shopware re-validates availability in checkout).
+     *
+     * @param int $paymentId
+     * @return bool
+     */
+    protected function isAllowedCreditcardPayment($paymentId)
+    {
+        if ($paymentId <= 0) {
+            return false;
+        }
+        $payment = $this->admin->sGetPaymentMeanById($paymentId);
+
+        return !empty($payment) && !empty($payment['name']) && !empty($payment['active'])
+            && (int) $payment['id'] === $paymentId
+            && $this->moptPayonePaymentHelper->isPayoneCreditcard($payment['name']);
     }
 
     /**
@@ -1213,10 +1235,8 @@ class Shopware_Controllers_Frontend_MoptAjaxPayone extends Enlight_Controller_Ac
      */
     public function createApplePaySessionAction()
     {
-        $validationUrl = $this->Request()->getParam('validationUrl');
-        if (!preg_match('#^https://apple-pay-gateway-cert\.apple\.com#', $validationUrl) &&
-            !preg_match('#^https://apple-pay-gateway\.apple\.com#', $validationUrl)
-        ) {
+        $validationUrl = (string) $this->Request()->getParam('validationUrl');
+        if (!$this->isValidApplePayValidationUrl($validationUrl)) {
             $data['success'] = false;
             $data['error'] = 'Invalid validation URL';
             echo json_encode($data);
@@ -1262,6 +1282,29 @@ class Shopware_Controllers_Frontend_MoptAjaxPayone extends Enlight_Controller_Ac
             curl_close($ch);
         } catch (\Exception $e) {
         }
+    }
+
+    /**
+     * The validation URL comes from the browser, only Apple's payment gateways are allowed.
+     * See https://developer.apple.com/documentation/apple_pay_on_the_web/setting_up_your_server
+     *
+     * @param string $url
+     * @return bool
+     */
+    protected function isValidApplePayValidationUrl($url)
+    {
+        $parts = parse_url($url);
+        if ($parts === false || !isset($parts['scheme'], $parts['host'])
+            || strtolower($parts['scheme']) !== 'https'
+            || isset($parts['user']) || isset($parts['pass'])
+            || (isset($parts['port']) && (int) $parts['port'] !== 443)
+        ) {
+            return false;
+        }
+        $host = strtolower($parts['host']);
+
+        return (bool) preg_match('/^apple-pay-gateway(-[a-z0-9-]+)?\.apple\.com$/', $host)
+            || in_array($host, ['cn-apple-pay-gateway.apple.com', 'cn-apple-pay-gateway-tj-pod1.apple.com', 'cn-apple-pay-gateway-tj-pod2.apple.com', 'cn-apple-pay-gateway-tj-pod3.apple.com', 'cn-apple-pay-gateway-sh-pod1.apple.com', 'cn-apple-pay-gateway-sh-pod2.apple.com', 'cn-apple-pay-gateway-sh-pod3.apple.com'], true);
     }
 
     /**

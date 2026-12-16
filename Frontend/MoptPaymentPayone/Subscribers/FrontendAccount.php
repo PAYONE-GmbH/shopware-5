@@ -51,10 +51,10 @@ class FrontendAccount implements SubscriberInterface
         $userId = Shopware()->Session()->sUserId;
 
         $sql = 'SELECT `moptCreditcardPaymentData` FROM s_plugin_mopt_payone_creditcard_payment_data WHERE userId = ?';
-        $creditcardPaymentData = unserialize(Shopware()->Db()->fetchOne($sql, $userId));
+        $creditcardPaymentData = unserialize((string) Shopware()->Db()->fetchOne($sql, $userId), ["allowed_classes" => false]);
         $creditcardPaymentData = (empty($creditcardPaymentData)) ? [] : $creditcardPaymentData;
         $sql = 'SELECT `moptPaymentData` FROM s_plugin_mopt_payone_payment_data WHERE userId = ?';
-        $paymentData = unserialize(Shopware()->Db()->fetchOne($sql, $userId));
+        $paymentData = unserialize((string) Shopware()->Db()->fetchOne($sql, $userId), ["allowed_classes" => false]);
         $paymentData = (empty($paymentData)) ? [] : $paymentData;
         $paymentData = array_merge($creditcardPaymentData, $paymentData);
 
