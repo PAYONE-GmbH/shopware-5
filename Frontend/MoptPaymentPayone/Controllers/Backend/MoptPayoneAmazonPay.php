@@ -27,13 +27,43 @@ class Shopware_Controllers_Backend_MoptPayoneAmazonPay extends Shopware_Controll
     protected $moptPayoneMain = null;
 
     /**
+     * lower case names of the actions called from the PAYONE pages, they change state
+     */
+    protected $moptWriteActions = ['downloadconfigs', 'saveamazonpayconfigs'];
+
+    /**
+     * ACL and CSRF check for the actions called from the PAYONE pages
+     */
+    public function preDispatch()
+    {
+        $action = strtolower((string) $this->Request()->getActionName());
+        if (in_array($action, $this->moptWriteActions, true)
+            && !Mopt_PayoneBackendSecurity::isRequestAllowed($this->Request(), $this->moptWriteActions)
+        ) {
+            $this->forward('forbidden');
+            return;
+        }
+        parent::preDispatch();
+    }
+
+    /**
+     * @return void
+     */
+    public function forbiddenAction()
+    {
+        Mopt_PayoneBackendSecurity::sendForbidden($this);
+    }
+
+    /**
      * Returns a list of actions which are allowed to be called without a CSRF token.
      *
      * @return array
      */
     public function getWhitelistedCSRFActions()
     {
+        // called from the jQuery based PAYONE pages, protected by Mopt_PayoneBackendSecurity in preDispatch()
         $returnArray = array(
+            'forbidden',
             'downloadConfigs',
             'saveAmazonPayConfigs',
         );

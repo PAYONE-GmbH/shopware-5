@@ -966,10 +966,19 @@ class Shopware_Controllers_Frontend_MoptPaymentPayone extends Shopware_Controlle
     public function finishOrderAction()
     {
         // exit(); // uncomment for testing
-        $txId = $this->Request()->getParam('txid');
-        $moptPaymentReference = $this->Request()->getParam('hash');
+        $txId = (string) $this->Request()->getParam('txid');
         $session = Shopware()->Session();
         $orderIsCorrupted = false;
+
+        // only the transaction of the current checkout may be finished, never an arbitrary txid
+        if (!$this->isFinishOrderAllowed($txId)) {
+            $this->redirect(['controller' => 'checkout', 'action' => 'cart']);
+            return;
+        }
+
+        $moptPaymentReference = !empty($session->moptPaymentReference)
+            ? $session->moptPaymentReference
+            : $this->Request()->getParam('hash');
 
         if (!$this->isOrderFinished($txId)) {
             $orderHash = md5(serialize($session['sOrderVariables']));
@@ -1001,6 +1010,8 @@ class Shopware_Controllers_Frontend_MoptPaymentPayone extends Shopware_Controlle
         if (!empty($session['moptPaymentReference'])) {
             $session->offsetUnset('moptPaymentReference');
         }
+        $session->offsetUnset('moptFinishOrderTxId');
+        $session->offsetUnset('txId');
 
         if ($session->moptClearingData) {
             $clearingData = json_encode($session->moptClearingData);
@@ -1023,7 +1034,7 @@ class Shopware_Controllers_Frontend_MoptPaymentPayone extends Shopware_Controlle
             Shopware()->Db()->query($sql, [
                 $txId,
                 $session->moptIsAuthorized,
-                $session->moptPaymentReference,
+                $moptPaymentReference,
                 $session->moptOrderHash,
                 $clearingData,
                 $orderId
@@ -1035,7 +1046,7 @@ class Shopware_Controllers_Frontend_MoptPaymentPayone extends Shopware_Controlle
             Shopware()->Db()->query($sql, [
                 $txId,
                 $session->moptIsAuthorized,
-                $session->moptPaymentReference,
+                $moptPaymentReference,
                 $session->moptOrderHash,
                 $orderId
             ]);
@@ -1069,6 +1080,29 @@ class Shopware_Controllers_Frontend_MoptPaymentPayone extends Shopware_Controlle
         $this->removeSessionVariablesOnOrderFinish();
 
         $this->redirect(['controller' => 'checkout', 'action' => 'finish', 'sUniqueID' => $moptPaymentReference]);
+    }
+
+    /**
+     * The txid must belong to the payment started in this session.
+     *
+     * @param string $txId
+     * @return bool
+     */
+    protected function isFinishOrderAllowed($txId)
+    {
+        if ($txId === '') {
+            return false;
+        }
+        $session = Shopware()->Session();
+        $allowedTxIds = [(string) $session->moptFinishOrderTxId, (string) $session->txId];
+
+        foreach ($allowedTxIds as $allowedTxId) {
+            if ($allowedTxId !== '' && hash_equals($allowedTxId, $txId)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1182,6 +1216,7 @@ class Shopware_Controllers_Frontend_MoptPaymentPayone extends Shopware_Controlle
             }
 
             //save order
+            $session->moptFinishOrderTxId = (string) $response->get('txid');
             $this->forward('finishOrder', 'MoptPaymentPayone', null, array(
                 'txid' => $response->get('txid'),
                 'hash' => $session->moptPaymentReference
@@ -1211,6 +1246,7 @@ class Shopware_Controllers_Frontend_MoptPaymentPayone extends Shopware_Controlle
             unset($session->moptPaymentReference);
             return json_encode(['success' => false, 'url' => $errorUrl]);
         }
+        $session->moptFinishOrderTxId = (string) $response->get('txid');
         $finishUrl = $this->Front()->Router()->assemble(
             [
                 'controller' => 'MoptPaymentPayone',
@@ -1274,6 +1310,7 @@ class Shopware_Controllers_Frontend_MoptPaymentPayone extends Shopware_Controlle
             }
 
             //save order
+            $session->moptFinishOrderTxId = (string) $response->get('txid');
             $this->forward('finishOrder', 'MoptPaymentPayone', null, array(
                 'txid' => $response->get('txid'),
                 'hash' => $session->moptPaymentReference
@@ -1731,7 +1768,7 @@ class Shopware_Controllers_Frontend_MoptPaymentPayone extends Shopware_Controlle
             $paymentData = $this->session->moptPayment;
         } elseif ($moptPayonePaymentHelper->isPayoneCreditcard($paymentName)) {
             $sql = 'SELECT `moptCreditcardPaymentData` FROM s_plugin_mopt_payone_creditcard_payment_data WHERE userId = ?';
-            $paymentData = unserialize(Shopware()->Db()->fetchOne($sql, $userId));
+            $paymentData = unserialize((string) Shopware()->Db()->fetchOne($sql, $userId), ["allowed_classes" => false]);
             if (!$paymentData && Shopware()->Session()->moptSaveCreditcardData === false) {
                 $paymentData = $this->session->moptPayment;
             } else {
@@ -1903,7 +1940,7 @@ class Shopware_Controllers_Frontend_MoptPaymentPayone extends Shopware_Controlle
         $sql = 'SELECT `mopt_payone_payment_data` FROM `s_order_attributes` WHERE orderID = ?';
         $paymentData = Shopware()->Db()->fetchOne($sql, $orderId);
 
-        return unserialize($paymentData);
+        return unserialize((string) $paymentData, ["allowed_classes" => false]);
     }
 
     /**

@@ -52,6 +52,15 @@ class Shopware_Controllers_Frontend_MoptTransactionStatusForwarding extends Shop
     public function indexAction()
     {
         $request = $this->Request();
+
+        // The queue is processed by the cronjob "PayoneTransactionForward". Triggering it over HTTP
+        // is only allowed from the server itself, otherwise anybody could start the outgoing requests.
+        $remoteAddr = isset($_SERVER['REMOTE_ADDR']) ? (string) $_SERVER['REMOTE_ADDR'] : '';
+        if (!in_array($remoteAddr, ['127.0.0.1', '::1'], true)) {
+            $this->Response()->setHttpResponseCode(403);
+            return;
+        }
+
         $paymentId = $request->getParam('paymentID');
         $this->payoneConfig = $this->moptPayone__main->getPayoneConfig($paymentId, true);
 
@@ -59,7 +68,7 @@ class Shopware_Controllers_Frontend_MoptTransactionStatusForwarding extends Shop
             $log_msg = [
                 'ERROR',
                 'Request has no parameter paymentID',
-                'Request was: ' . print_r($request, true),
+                'Request was: ' . $request->getRequestUri(),
             ];
             $this->payoneHelper->forwardLog($log_msg, $this->payoneConfig);
             return;

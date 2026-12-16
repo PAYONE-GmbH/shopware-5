@@ -32,11 +32,41 @@ class Shopware_Controllers_Backend_MoptPayoneRatepay extends Shopware_Controller
     protected $moptPayoneMain = null;
 
     /**
+     * lower case names of the actions called from the PAYONE pages, they change state
+     */
+    protected $moptWriteActions = ['downloadratepayconfigs', 'saveratepayconfigs'];
+
+    /**
+     * ACL and CSRF check for the actions called from the PAYONE pages
+     */
+    public function preDispatch()
+    {
+        $action = strtolower((string) $this->Request()->getActionName());
+        if (in_array($action, $this->moptWriteActions, true)
+            && !Mopt_PayoneBackendSecurity::isRequestAllowed($this->Request(), $this->moptWriteActions)
+        ) {
+            $this->forward('forbidden');
+            return;
+        }
+        parent::preDispatch();
+    }
+
+    /**
+     * @return void
+     */
+    public function forbiddenAction()
+    {
+        Mopt_PayoneBackendSecurity::sendForbidden($this);
+    }
+
+    /**
      * @return array
      */
     public function getWhitelistedCSRFActions()
     {
+        // called from the jQuery based PAYONE pages, protected by Mopt_PayoneBackendSecurity in preDispatch()
         $returnArray = array(
+            'forbidden',
             'downloadRatepayConfigs',
             'saveRatepayConfigs',
         );

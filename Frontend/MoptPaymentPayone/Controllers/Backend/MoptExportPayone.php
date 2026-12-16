@@ -35,6 +35,24 @@ class Shopware_Controllers_Backend_MoptExportPayone extends Enlight_Controller_A
     protected $transactionForwardingUrls  = array();
 
     /**
+     * ACL check, the export contains the PAYONE configuration
+     */
+    public function preDispatch()
+    {
+        if (!Mopt_PayoneBackendSecurity::isRequestAllowed($this->Request(), [])) {
+            $this->forward('forbidden');
+        }
+    }
+
+    /**
+     * @return void
+     */
+    public function forbiddenAction()
+    {
+        Mopt_PayoneBackendSecurity::sendForbidden($this);
+    }
+
+    /**
      * Returns a list of actions which are allowed to be called without a CSRF token.
      *
      * @return array
@@ -42,6 +60,7 @@ class Shopware_Controllers_Backend_MoptExportPayone extends Enlight_Controller_A
     public function getWhitelistedCSRFActions()
     {
         $returnArray = array(
+            'forbidden',
             'generateConfigExport',
         );
         return $returnArray;

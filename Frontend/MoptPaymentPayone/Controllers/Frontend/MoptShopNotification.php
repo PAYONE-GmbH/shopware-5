@@ -84,14 +84,25 @@ class Shopware_Controllers_Frontend_MoptShopNotification extends Shopware_Contro
             return;
         }
 
-        $this->logger->debug('received $_POST:' . PHP_EOL .  var_export($_POST, true) . PHP_EOL);
+        // authenticate the sender before any session, shop or order handling
+        $moptConfig = new Mopt_PayoneConfig();
+        if (!$this->validateRequest($moptConfig->getValidIPs())) {
+            $this->logger->warning('notification rejected: remote address not allowed', [$this->getRemoteAddress()]);
+            return;
+        }
+
+        $this->logger->debug('received $_POST:' . PHP_EOL . var_export($this->maskSensitiveData($_POST), true) . PHP_EOL);
 
         $rawPost = $_POST;
         $orderIsCorrupted = false;
 
         $_POST = $this->utf8_encode_array($_POST);
-        $this->logger->debug('successfully converted $_POST to utf-8:' . PHP_EOL .  var_export($_POST, true) . PHP_EOL);
         $request->setParamSources(array('_POST')); // only retrieve data from POST
+
+        if (!$this->isKnownApiKeyHash(isset($_POST['key']) ? $_POST['key'] : null)) {
+            $this->logger->warning('notification rejected: invalid key');
+            return;
+        }
 
         $this->CheckAndFixActiveShopIfNeeded($request->get('param'));
 
@@ -126,14 +137,9 @@ class Shopware_Controllers_Frontend_MoptShopNotification extends Shopware_Contro
         $config = $this->moptPayone__main->getPayoneConfig($paymentId, true);
         $this->payoneConfig = $config;
         Shopware()->Config()->mopt_payone__paymentId = $paymentId; //store in config for log
-        $key = $config['apiKey'];
-        $hashedKey = md5($key);
-        $moptConfig = new Mopt_PayoneConfig();
-        $validIps = $moptConfig->getValidIPs();
-        if (!$this->validateRequest($validIps)) {
-            return;
-        }
-        if ($hashedKey !== $_POST['key']) {
+        $hashedKey = md5((string) $config['apiKey']);
+        if (!is_string($_POST['key']) || !hash_equals($hashedKey, $_POST['key'])) {
+            $this->logger->warning('notification rejected: key does not match payment configuration');
             return;
         }
 
@@ -487,6 +493,10 @@ class Shopware_Controllers_Frontend_MoptShopNotification extends Shopware_Contro
         if ($activeShopId !== $shopId) {
             $shopRepository = Shopware()->Models()->getRepository('Shopware\Models\Shop\Shop');
             $shop = $shopRepository->getActiveById($shopId);
+            if ($shop === null) {
+                $this->logger->warning('notification: unknown shop id', [$shopId]);
+                return;
+            }
             $shop->registerResources(Shopware()->Bootstrap());
 
             $this->logger->info(
@@ -539,7 +549,7 @@ class Shopware_Controllers_Frontend_MoptShopNotification extends Shopware_Contro
             if (is_array($value)) {
                 $array[$key] = $this->utf8_encode_array($value);
             } else {
-                $array[$key] = utf8_encode($value);
+                $array[$key] = mb_convert_encoding((string) $value, 'UTF-8', 'ISO-8859-1');
             }
         }
         return $array;
@@ -560,61 +570,125 @@ class Shopware_Controllers_Frontend_MoptShopNotification extends Shopware_Contro
     }
 
     /**
-     * Returns the Remote IP supporting
-     * load balancer and proxy setups
+     * Returns the remote IP. X-Forwarded-For is only honoured when REMOTE_ADDR is one of the
+     * proxies configured in Shopware's config.php ('trustedproxies'), otherwise any client
+     * could fake a PAYONE IP. The right-most address that is not a trusted proxy is used.
      *
      * @return string
      */
-    public static function getRemoteAddress()
+    public function getRemoteAddress()
     {
-        $remoteAddr = $_SERVER['REMOTE_ADDR'];
-        if (array_key_exists('HTTP_X_FORWARDED_FOR', $_SERVER)) {
-            $proxy = $_SERVER['HTTP_X_FORWARDED_FOR'];
-            if (!empty($proxy)) {
-                $proxyIps = explode(',', $proxy);
-                $relevantIp = array_shift($proxyIps);
-                $relevantIp = trim($relevantIp);
-                if (!empty($relevantIp)) {
-                    return $relevantIp;
-                }
+        $remoteAddr = isset($_SERVER['REMOTE_ADDR']) ? trim((string) $_SERVER['REMOTE_ADDR']) : '';
+        $trustedProxies = $this->getTrustedProxies();
+
+        if ($remoteAddr === '' || !in_array($remoteAddr, $trustedProxies, true)
+            || empty($_SERVER['HTTP_X_FORWARDED_FOR'])
+        ) {
+            return $remoteAddr;
+        }
+
+        $forwardedIps = array_reverse(array_map('trim', explode(',', (string) $_SERVER['HTTP_X_FORWARDED_FOR'])));
+        foreach ($forwardedIps as $forwardedIp) {
+            if ($forwardedIp !== '' && !in_array($forwardedIp, $trustedProxies, true)) {
+                return $forwardedIp;
             }
         }
-        // Cloudflare sends a special Proxy Header, see:
-        // https://support.cloudflare.com/hc/en-us/articles/200170986-How-does-Cloudflare-handle-HTTP-Request-headers-
-        // In theory, CF should respect X-Forwarded-For, but in some instances this failed
-        if (isset($_SERVER['HTTP_CF_CONNECTING_IP'])) {
-            return $_SERVER['HTTP_CF_CONNECTING_IP'];
-        }
+
         return $remoteAddr;
+    }
+
+    /**
+     * @return string[]
+     */
+    protected function getTrustedProxies()
+    {
+        try {
+            $container = Shopware()->Container();
+            if ($container->hasParameter('shopware.trustedproxies')) {
+                return array_values(array_filter((array) $container->getParameter('shopware.trustedproxies'), 'is_string'));
+            }
+        } catch (\Exception $e) {
+        }
+
+        return [];
     }
 
     public function validateRequest($validIps)
     {
         $remoteAddress = $this->getRemoteAddress();
-
-        if (in_array($remoteAddress, $validIps)) {
-            // this is for exact matches
-            return true;
+        if ($remoteAddress === '' || filter_var($remoteAddress, FILTER_VALIDATE_IP) === false) {
+            return false;
         }
 
         foreach ($validIps as $ip) {
-            $ip = $this->checkForDelimiter($ip);
-            if (preg_match($ip, $remoteAddress)) {
+            if ($this->ipMatches($remoteAddress, $ip)) {
                 return true;
             }
         }
         return false;
     }
 
-    protected function checkForDelimiter($ip)
+    /**
+     * Matches an IP against an exact IP or a pattern with a trailing wildcard like 217.70.200.*
+     *
+     * @param string $remoteAddress
+     * @param string $pattern
+     * @return bool
+     */
+    protected function ipMatches($remoteAddress, $pattern)
     {
-        if (substr($ip, 0, 1) !== '/') {
-            $ip = '/' . $ip;
+        if ($remoteAddress === $pattern) {
+            return true;
         }
-        if (substr($ip, -1, 1) !== '/') {
-            $ip = $ip . '/';
+        if (substr($pattern, -1) !== '*') {
+            return false;
         }
-        return $ip;
+        $regex = '/^' . str_replace('\\*', '\\d{1,3}', preg_quote($pattern, '/')) . '$/';
+
+        return (bool) preg_match($regex, $remoteAddress);
     }
+
+    /**
+     * Checks the key against the API keys of all payment configurations,
+     * so the request is authenticated before the session is restored.
+     *
+     * @param mixed $key
+     * @return bool
+     */
+    protected function isKnownApiKeyHash($key)
+    {
+        if (!is_string($key) || $key === '') {
+            return false;
+        }
+        $apiKeys = Shopware()->Db()->fetchCol('SELECT DISTINCT api_key FROM s_plugin_mopt_payone_config');
+        foreach ($apiKeys as $apiKey) {
+            if ((string) $apiKey !== '' && hash_equals(md5((string) $apiKey), $key)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Masks secrets and bank data before they are written to the log
+     *
+     * @param array $data
+     * @return array
+     */
+    protected function maskSensitiveData($data)
+    {
+        $sensitiveKeys = ['key', 'iban', 'bic', 'bankaccount', 'bankcode', 'cardpan', 'pseudocardpan', 'cardexpiredate', 'birthday'];
+        foreach ($data as $field => $value) {
+            if (is_array($value)) {
+                $data[$field] = $this->maskSensitiveData($value);
+            } elseif (in_array(strtolower((string) $field), $sensitiveKeys, true) && (string) $value !== '') {
+                $data[$field] = '***';
+            }
+        }
+
+        return $data;
+    }
+
 
 }

@@ -45,10 +45,73 @@ class Shopware_Controllers_Backend_FcPayone extends Enlight_Controller_Action im
     /**
      * Init controller
      */
+    /**
+     * lower case names of actions that change state,
+     * they need the update privilege and a valid CSRF token
+     */
+    protected $writeActions = [
+        'connectiontest',
+        'ajaxsavepayoneconfig',
+        'ajaxsaveiframeconfig',
+        'ajaxsavepaypalconfig',
+        'ajaxsaveapplepaycert',
+        'ajaxsaveapplepaykey',
+    ];
+
+    /**
+     * Init controller
+     */
     public function init()
     {
         $this->logging = new Logging();
         $this->logging->lfile(Shopware()->Container()->get('kernel')->getLogDir() . '/moptPayoneConnectionTest.log');
+    }
+
+    /**
+     * ACL and CSRF check for all actions
+     */
+    public function preDispatch()
+    {
+        if (!Mopt_PayoneBackendSecurity::isRequestAllowed($this->Request(), $this->writeActions)) {
+            $this->forward('forbidden');
+            return;
+        }
+        $this->View()->assign('moptPayoneCsrfToken', Mopt_PayoneBackendSecurity::getCsrfToken());
+    }
+
+    /**
+     * @param mixed $value
+     * @return string
+     */
+    protected function escapeHtml($value)
+    {
+        if (is_array($value) || is_object($value)) {
+            $value = json_encode($value);
+        }
+
+        return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+
+    /**
+     * @param mixed $limit
+     * @return int
+     */
+    protected function sanitizeLimit($limit)
+    {
+        $limit = (int) $limit;
+        if ($limit <= 0) {
+            return 10;
+        }
+
+        return min($limit, 500);
+    }
+
+    /**
+     * @return void
+     */
+    public function forbiddenAction()
+    {
+        Mopt_PayoneBackendSecurity::sendForbidden($this);
     }
 
     /**
@@ -58,7 +121,10 @@ class Shopware_Controllers_Backend_FcPayone extends Enlight_Controller_Action im
      */
     public function getWhitelistedCSRFActions()
     {
+        // These pages can not send Shopware's X-CSRF-Token. State changing actions are protected
+        // by Mopt_PayoneBackendSecurity in preDispatch() instead (own token + ACL).
         $returnArray = array(
+            'forbidden',
             'index',
             'connectionconfig',
             'connectiontest',
@@ -183,6 +249,9 @@ class Shopware_Controllers_Backend_FcPayone extends Enlight_Controller_Action im
         sleep(2);
         $this->Front()->Plugins()->ViewRenderer()->setNoRender();
         $filename = Shopware()->Container()->get('kernel')->getLogDir() . '/moptPayoneConnectionTest.log';
+        if (!is_file($filename)) {
+            return;
+        }
         $resultfile = fopen($filename, "r");
         $aLines = '';
         while (!feof($resultfile)) {
@@ -200,10 +269,10 @@ class Shopware_Controllers_Backend_FcPayone extends Enlight_Controller_Action im
     public function connectiontestAction()
     {
         $this->Front()->Plugins()->ViewRenderer()->setNoRender();
-        $this->mid = $_GET['mid'];
-        $this->aid = $_GET['aid'];
-        $this->pid = $_GET['pid'];
-        $this->apikey = $_GET['apikey'];
+        $this->mid = (string) $this->Request()->getPost('mid');
+        $this->aid = (string) $this->Request()->getPost('aid');
+        $this->pid = (string) $this->Request()->getPost('pid');
+        $this->apikey = (string) $this->Request()->getPost('apikey');
 
         unlink(Shopware()->Container()->get('kernel')->getLogDir() . '/moptPayoneConnectionTest.log');
         $this->logging->lwrite('<span style="color: green;">Starte Verbindungstest</span>', $this->aLogcontext);
@@ -249,7 +318,7 @@ class Shopware_Controllers_Backend_FcPayone extends Enlight_Controller_Action im
             'mid' => $this->mid,
             'portalid' => $this->pid,
             'key' => $this->apikey,
-            'reference' => rand(10000000, 99999999),
+            'reference' => random_int(10000000, 99999999),
             'ecommercemode' => 'internet',
             'successurl' => 'https://payone.com',
             'mode' => 'test',
@@ -285,7 +354,7 @@ class Shopware_Controllers_Backend_FcPayone extends Enlight_Controller_Action im
             $this->logging->lwrite('<span style="color: green;">' . $testSuccessString . '</span>');
         } else {
             $this->logging->lwrite('<span style="color: red;">' . $testFailedString . '</span>');
-            $this->logging->lwrite('<span style="color: red;">' . $testErrorString . ':' . $response->getErrorMessage() . '</span>');
+            $this->logging->lwrite('<span style="color: red;">' . $testErrorString . ':' . htmlspecialchars((string) $response->getErrorMessage(), ENT_QUOTES, 'UTF-8') . '</span>');
 
             $this->testfailed = true;
         }
@@ -384,8 +453,8 @@ class Shopware_Controllers_Backend_FcPayone extends Enlight_Controller_Action im
         $this->Front()->Plugins()->ViewRenderer()->setNoRender();
         $search = $this->Request()->get('search');
 
-        $offset = $this->Request()->get('offset');
-        $limit = $this->Request()->get('limit');
+        $offset = max(0, (int) $this->Request()->get('offset'));
+        $limit = $this->sanitizeLimit($this->Request()->get('limit'));
 
         // API Log Entries
         $builder = Shopware()->Models()->createQueryBuilder();
@@ -422,8 +491,8 @@ class Shopware_Controllers_Backend_FcPayone extends Enlight_Controller_Action im
     {
         $this->Front()->Plugins()->ViewRenderer()->setNoRender();
         $search = $this->Request()->get('search');
-        $limit = $this->Request()->get('limit');
-        $offset = $this->Request()->get('offset');
+        $limit = $this->sanitizeLimit($this->Request()->get('limit'));
+        $offset = max(0, (int) $this->Request()->get('offset'));
 
         $builder = Shopware()->Models()->createQueryBuilder();
         $builder->select('log')
@@ -431,9 +500,18 @@ class Shopware_Controllers_Backend_FcPayone extends Enlight_Controller_Action im
 
         $order = (array)$this->Request()->getParam('sort', array());
 
+        $sortableFields = [
+            'id', 'transactionId', 'orderNr', 'paymentId', 'status', 'portalId', 'balance',
+            'liveMode', 'creationDate', 'transactionDate', 'updateDate', 'sequenceNr', 'claim',
+        ];
+        $order = array_filter($order, function ($ord) use ($sortableFields) {
+            return is_array($ord) && isset($ord['property']) && in_array($ord['property'], $sortableFields, true);
+        });
+
         if ($order) {
             foreach ($order as $ord) {
-                $builder->addOrderBy('log.' . $ord['property'], $ord['direction']);
+                $direction = (isset($ord['direction']) && strtoupper($ord['direction']) === 'ASC') ? 'ASC' : 'DESC';
+                $builder->addOrderBy('log.' . $ord['property'], $direction);
             }
         } else {
             $builder->addOrderBy('log.creationDate', 'DESC');
@@ -825,73 +903,55 @@ class Shopware_Controllers_Backend_FcPayone extends Enlight_Controller_Action im
 
     public function ajaxSaveApplepayCertAction()
     {
-        $shoproot = Shopware()->Container()->getParameter('kernel.root_dir');
-        $folder = '/var/cert/';
-        if (!is_dir($shoproot . $folder)) {
-            mkdir($shoproot . $folder, 0700);
-        }
-        $response = 0;
         $this->Front()->Plugins()->ViewRenderer()->setNoRender();
-
-        if (isset($_FILES['file']) && !empty($_FILES['file']['name'] && $_FILES['file']['size'] > 0)) {
-            $fileData = $_FILES['file'];
-            $filename = $fileData['name'];
-            /* Location */
-            $location = $shoproot . $folder . $filename;
-            $fileType = pathinfo($location, PATHINFO_EXTENSION);
-            $fileType = strtolower($fileType);
-            /* Valid extensions */
-            $valid_extensions = array("pem");
-
-            $response = 0;
-            /* Check file extension */
-            if (in_array(strtolower($fileType), $valid_extensions)) {
-                /* Upload file */
-                // $test = move_uploaded_file($_FILES['file']['tmp_name'],$location);
-                if (move_uploaded_file($_FILES['file']['tmp_name'], $location)) {
-                    chmod($location, 0644);
-                    $response = $location;
-                }
-            }
-
-        }
-        echo $response;
+        echo $this->saveApplepayUpload('pem');
     }
 
     public function ajaxSaveApplepayKeyAction()
     {
-        $shoproot = Shopware()->Container()->getParameter('kernel.root_dir');
-        $folder = '/var/cert/';
-        if (!is_dir($shoproot . $folder)) {
-            mkdir($shoproot . $folder, 0700);
-        }
-
-        $response = 0;
         $this->Front()->Plugins()->ViewRenderer()->setNoRender();
+        echo $this->saveApplepayUpload('key');
+    }
 
-        if (isset($_FILES['file']) && !empty($_FILES['file']['name'] && $_FILES['file']['size'] > 0)) {
-            $fileData = $_FILES['file'];
-            $filename = $fileData['name'];
-            /* Location */
-            $location = $shoproot . $folder . $filename;
-            $fileType = pathinfo($location, PATHINFO_EXTENSION);
-            $fileType = strtolower($fileType);
-            /* Valid extensions */
-            $valid_extensions = array("key");
-
-            $response = 0;
-            /* Check file extension */
-            if (in_array(strtolower($fileType), $valid_extensions)) {
-                /* Upload file */
-                // $test = move_uploaded_file($_FILES['file']['tmp_name'],$location);
-                if (move_uploaded_file($_FILES['file']['tmp_name'], $location)) {
-                    chmod($location, 0644);
-                    $response = $location;
-                }
-            }
-
+    /**
+     * Stores an uploaded Apple Pay certificate or key under a server generated name,
+     * readable only by the web server user.
+     *
+     * @param string $extension 'pem' or 'key'
+     * @return string|int path of the stored file or 0 on error
+     */
+    protected function saveApplepayUpload($extension)
+    {
+        if (!isset($_FILES['file']) || !is_array($_FILES['file'])
+            || $_FILES['file']['error'] !== UPLOAD_ERR_OK
+            || empty($_FILES['file']['name']) || $_FILES['file']['size'] <= 0
+            || $_FILES['file']['size'] > 64 * 1024
+        ) {
+            return 0;
         }
-        echo $response;
+
+        $fileType = strtolower(pathinfo((string) $_FILES['file']['name'], PATHINFO_EXTENSION));
+        if ($fileType !== $extension) {
+            return 0;
+        }
+
+        $content = file_get_contents($_FILES['file']['tmp_name']);
+        if ($content === false || strpos($content, '-----BEGIN ') === false) {
+            return 0;
+        }
+
+        $folder = rtrim(Shopware()->Container()->getParameter('kernel.root_dir'), '/') . '/var/cert/';
+        if (!is_dir($folder) && !mkdir($folder, 0700, true) && !is_dir($folder)) {
+            return 0;
+        }
+
+        $location = $folder . 'applepay_' . bin2hex(random_bytes(8)) . '.' . $extension;
+        if (!move_uploaded_file($_FILES['file']['tmp_name'], $location)) {
+            return 0;
+        }
+        chmod($location, 0600);
+
+        return $location;
     }
 
     /**
@@ -938,12 +998,12 @@ class Shopware_Controllers_Backend_FcPayone extends Enlight_Controller_Action im
     {
         // if new image was uploaded $data['image'] contains the image base64 encoded
         if (!empty($data['filename'])) {
-            $mediaService = $this->container->get('shopware_media.media_service');
-            $image = explode(';base64,', $data['image']);
-            $imageDecoded = base64_decode($image[1]);
-            $mediaService->write("media/image/{$data['filename']}", $imageDecoded);
-            $url = $mediaService->getUrl("media/image/{$data['filename']}");
-            $data['image'] = $url;
+            $url = $this->storePaypalImage(isset($data['image']) ? $data['image'] : '');
+            if ($url === false) {
+                unset($data['image']);
+            } else {
+                $data['image'] = $url;
+            }
         }
         unset($data['filename']);
 
@@ -972,6 +1032,41 @@ class Shopware_Controllers_Backend_FcPayone extends Enlight_Controller_Action im
         Shopware()->Models()->flush($payment);
 
         return $payment;
+    }
+
+    /**
+     * Validates a base64 data URL image and stores it under a server generated file name.
+     * The client supplied file name is never used.
+     *
+     * @param string $dataUrl
+     * @return string|false public URL of the stored image
+     */
+    protected function storePaypalImage($dataUrl)
+    {
+        $allowedTypes = [
+            IMAGETYPE_PNG => 'png',
+            IMAGETYPE_JPEG => 'jpg',
+            IMAGETYPE_GIF => 'gif',
+        ];
+
+        $parts = explode(';base64,', (string) $dataUrl, 2);
+        if (count($parts) !== 2) {
+            return false;
+        }
+        $imageDecoded = base64_decode($parts[1], true);
+        if ($imageDecoded === false || strlen($imageDecoded) === 0 || strlen($imageDecoded) > 2 * 1024 * 1024) {
+            return false;
+        }
+        $imageInfo = @getimagesizefromstring($imageDecoded);
+        if ($imageInfo === false || !isset($allowedTypes[$imageInfo[2]])) {
+            return false;
+        }
+
+        $path = 'media/image/payone_paypal_' . bin2hex(random_bytes(8)) . '.' . $allowedTypes[$imageInfo[2]];
+        $mediaService = $this->container->get('shopware_media.media_service');
+        $mediaService->write($path, $imageDecoded);
+
+        return $mediaService->getUrl($path);
     }
 
     /**
@@ -1229,7 +1324,7 @@ class Shopware_Controllers_Backend_FcPayone extends Enlight_Controller_Action im
                 foreach ($dataRequest as $value) {
                     $tmp = explode('=', $value);
                     if ($tmp[1]) {
-                        $request .= $tmp[0] . "=" . $tmp[1] . '<BR>';
+                        $request .= $this->escapeHtml($tmp[0]) . "=" . $this->escapeHtml($tmp[1]) . '<BR>';
                     }
                 }
                 $dataResponse = explode('|', $entry['responseDetails']);
@@ -1239,11 +1334,12 @@ class Shopware_Controllers_Backend_FcPayone extends Enlight_Controller_Action im
                         unset($tmp[1]);
                     }
                     if ($tmp[1]) {
-                        $response .= $tmp[0] . "=" . $tmp[1] . '<BR>';
+                        $response .= $this->escapeHtml($tmp[0]) . "=" . $this->escapeHtml($tmp[1]) . '<BR>';
                     }
                 }
-                $result[$key]['requestArray'] = htmlspecialchars($request);
-                $result[$key]['responseArray'] =  htmlspecialchars($response);
+                // values are escaped individually because the popover renders the decoded attribute as HTML
+                $result[$key]['requestArray'] = $this->escapeHtml($request);
+                $result[$key]['responseArray'] = $this->escapeHtml($response);
             }
         }
         return $result;
@@ -1258,10 +1354,11 @@ class Shopware_Controllers_Backend_FcPayone extends Enlight_Controller_Action im
                 $dataResponse = $entry['details'];
                 foreach ($dataResponse as $subkey => $value) {
                     if ($value) {
-                        $request .= $subkey . "=" . $value . '<BR>';
+                        $request .= $this->escapeHtml($subkey) . "=" . $this->escapeHtml($value) . '<BR>';
                     }
                 }
-                $result[$key]['details'] = htmlspecialchars($request);
+                // values are escaped individually because the popover renders the decoded attribute as HTML
+                $result[$key]['details'] = $this->escapeHtml($request);
             }
         }
         return $result;

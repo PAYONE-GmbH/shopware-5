@@ -771,7 +771,7 @@ class Mopt_PayoneInstallHelper
         $sql = "SELECT `value` FROM `s_core_config_values` WHERE `element_id` = '893';";
         $result = Shopware()->Db()->query($sql);
         $serializedCompanyName = $result->fetchColumn(0);
-        $companyName = unserialize((string)$serializedCompanyName);
+        $companyName = unserialize((string)$serializedCompanyName, ["allowed_classes" => false]);
         $companyName = $companyName ? $companyName : 'Ihr Firmenname';
         $sql = "ALTER TABLE `s_plugin_mopt_payone_config` "
             . "ADD COLUMN `payolution_company_name` VARCHAR(255) DEFAULT ?,"

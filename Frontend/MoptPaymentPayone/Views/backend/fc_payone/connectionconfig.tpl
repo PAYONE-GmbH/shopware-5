@@ -49,16 +49,15 @@
         }
 
         $("#startTest").on('click', function () {
-            var mid = encodeURIComponent(document.getElementById('merchantId').value);
-            var aid = encodeURIComponent(document.getElementById('subaccountId').value);
-            var pid = encodeURIComponent(document.getElementById('portalId').value);
-            var apikey = encodeURIComponent(document.getElementById('apiKey').value);
-            var myurl = testurl + '?mid=' + mid + '&aid=' + aid + '&pid=' + pid + '&apikey=' + apikey;
             $.ajax({
-                url: myurl,
-                type: 'get',
-                dataType: 'json',
-
+                url: testurl,
+                type: 'post',
+                data: {
+                    mid: document.getElementById('merchantId').value,
+                    aid: document.getElementById('subaccountId').value,
+                    pid: document.getElementById('portalId').value,
+                    apikey: document.getElementById('apiKey').value
+                }
             });
             getLog();
         });

@@ -175,6 +175,7 @@ class Shopware_Plugins_Frontend_MoptPaymentPayone_Bootstrap extends Shopware_Com
         $this->getInstallHelper()->moptInsertEmptyConfigIfNotExists();
         $this->addAttributes();
         $this->createMenu();
+        Mopt_PayoneBackendSecurity::createAclResource($this->getId());
         $this->addMenuTranslations();
         $this->removeOldMenu();
 
@@ -235,6 +236,7 @@ class Shopware_Plugins_Frontend_MoptPaymentPayone_Bootstrap extends Shopware_Com
         }
 
         $this->getInstallHelper()->removeDocumentTemplates();
+        Mopt_PayoneBackendSecurity::deleteAclResource();
 
         return true;
     }

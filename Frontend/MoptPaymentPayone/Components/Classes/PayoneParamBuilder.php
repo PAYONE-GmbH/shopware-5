@@ -247,7 +247,7 @@ class Mopt_PayoneParamBuilder
     protected function getParamRatepayShopid($order)
     {
         $attribute = $this->payoneHelper->getOrCreateAttribute($order);
-        $paymentData = unserialize($attribute->getMoptPayonePaymentData());
+        $paymentData = unserialize((string) $attribute->getMoptPayonePaymentData(), ["allowed_classes" => false]);
         if (!empty($paymentData['mopt_payone__fin_ratepay_invoice_shopid'])) {
             return $paymentData['mopt_payone__fin_ratepay_invoice_shopid'];
         }

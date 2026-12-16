@@ -62,8 +62,29 @@ class Repository extends ModelRepository
     protected function buildParamDetails($request, $response)
     {
         $details = array_merge($request->toArray(), array('response_state' => $response->getStatus()));
+        // the key is md5(portal key) and would allow forging status notifications
+        $details = $this->maskSecrets($details);
         ksort($details);
         return $details;
+    }
+
+    /**
+     * @param array $data
+     * @return array
+     */
+    protected function maskSecrets(array $data)
+    {
+        foreach ($data as $field => $value) {
+            if (is_array($value)) {
+                $data[$field] = $this->maskSecrets($value);
+            } elseif (in_array(strtolower((string) $field), array('key', 'hash', 'bankaccount', 'cardpan'), true)
+                && (string) $value !== ''
+            ) {
+                $data[$field] = '***';
+            }
+        }
+
+        return $data;
     }
 
   /**

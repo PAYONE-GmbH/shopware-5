@@ -418,8 +418,20 @@ class PayoneRequest
      */
     public function __toString()
     {
+        // used for the API log: never write credentials or full bank/card data
+        $maskedKeys = array('key', 'hash', 'bankaccount', 'cardpan', 'cardcvc2', 'cardexpiredate');
+        $partialKeys = array('iban', 'bic');
         $stringArray = array();
         foreach ($this->params as $key => $value) {
+            $lowerKey = strtolower((string) $key);
+            if (is_array($value)) {
+                $value = json_encode($value);
+            }
+            if (in_array($lowerKey, $maskedKeys, true) && (string) $value !== '') {
+                $value = '***';
+            } elseif (in_array($lowerKey, $partialKeys, true) && strlen((string) $value) > 4) {
+                $value = str_repeat('*', strlen((string) $value) - 4) . substr((string) $value, -4);
+            }
             $stringArray[] = $key . '=' . $value;
         }
         $result = implode('|', $stringArray);

@@ -133,10 +133,10 @@ class FrontendCheckout implements SubscriberInterface
         $userId = Shopware()->Session()->sUserId;
 
         $sql = 'SELECT `moptPaymentData` FROM s_plugin_mopt_payone_payment_data WHERE userId = ?';
-        $paymentData = unserialize(Shopware()->Db()->fetchOne($sql, $userId));
+        $paymentData = unserialize((string) Shopware()->Db()->fetchOne($sql, $userId), ["allowed_classes" => false]);
         if ($this->container->get('MoptPayoneMain')->getPaymentHelper()->isPayoneCreditcardForExport($ret['name'])) {
             $sql = 'SELECT `moptCreditcardPaymentData` FROM s_plugin_mopt_payone_creditcard_payment_data WHERE userId = ?';
-            $creditcardPaymentData = unserialize(Shopware()->Db()->fetchOne($sql, $userId));
+            $creditcardPaymentData = unserialize((string) Shopware()->Db()->fetchOne($sql, $userId), ["allowed_classes" => false]);
             $paymentData = $creditcardPaymentData;
         }
         if (isset(Shopware()->Session()->moptSaveCreditcardData) && Shopware()->Session()->moptSaveCreditcardData === false) {

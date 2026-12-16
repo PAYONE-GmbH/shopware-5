@@ -52,6 +52,11 @@
     {block name="resources/javascript"}            
         <script type="text/javascript" src="{link file="backend/base/frame/postmessage-api.js"}"></script>
         <script type="text/javascript" src="{link file="backend/_resources/js/jquery.min.js"}"></script>
+        <script type="text/javascript">
+            $.ajaxSetup({
+                headers: { 'X-Mopt-Payone-Csrf-Token': '{$moptPayoneCsrfToken|escape:'javascript'}' }
+            });
+        </script>
         <script type="text/javascript" src="{link file="backend/_resources/js/bootstrap.min.js"}"></script>
         <script type="text/javascript" src="{link file="backend/_resources/js/formhelper.js"}"></script>
         <script type="text/javascript" src="{link file="backend/_resources/js/validator.min.js"}"></script>
