@@ -23,7 +23,10 @@ class Mopt_PayoneBackendSecurity
      */
     public static function getCsrfToken()
     {
-        $session = Shopware()->BackendSession();
+        $session = self::getSession();
+        if ($session === null) {
+            return '';
+        }
         $token = $session->offsetGet(self::SESSION_KEY);
         if (!is_string($token) || strlen($token) < 32) {
             $token = bin2hex(random_bytes(32));
@@ -31,6 +34,26 @@ class Mopt_PayoneBackendSecurity
         }
 
         return $token;
+    }
+
+    /**
+     * Backend session, works for Shopware versions with and without separate backend session.
+     *
+     * @return Enlight_Components_Session_Namespace|null
+     */
+    protected static function getSession()
+    {
+        try {
+            $container = Shopware()->Container();
+            foreach (['backendsession', 'BackendSession', 'session'] as $serviceId) {
+                if ($container->has($serviceId)) {
+                    return $container->get($serviceId);
+                }
+            }
+        } catch (\Throwable $e) {
+        }
+
+        return null;
     }
 
     /**
@@ -50,7 +73,8 @@ class Mopt_PayoneBackendSecurity
             $sentToken = $request->getPost(self::POST_FIELD);
         }
 
-        $expectedToken = Shopware()->BackendSession()->offsetGet(self::SESSION_KEY);
+        $session = self::getSession();
+        $expectedToken = $session !== null ? $session->offsetGet(self::SESSION_KEY) : null;
 
         return is_string($sentToken)
             && is_string($expectedToken)
@@ -77,18 +101,21 @@ class Mopt_PayoneBackendSecurity
                 return false;
             }
             $role = $identity->role;
-            if (method_exists($role, 'getAdmin') && $role->getAdmin()) {
+            if (is_object($role) && method_exists($role, 'getAdmin') && $role->getAdmin()) {
                 return true;
             }
 
             /** @var Shopware_Components_Acl $acl */
             $acl = $container->get('acl');
-            if (!$acl->has(self::ACL_RESOURCE)) {
-                return false;
+
+            // own resource of the plugin
+            if ($acl->has(self::ACL_RESOURCE) && $acl->isAllowed($role, self::ACL_RESOURCE, $privilege)) {
+                return true;
             }
 
-            return (bool) $acl->isAllowed($role, self::ACL_RESOURCE, $privilege);
-        } catch (\Exception $e) {
+            // users that may manage payment methods in Shopware may also manage the PAYONE configuration
+            return $acl->has('payment') && (bool) $acl->isAllowed($role, 'payment', $privilege);
+        } catch (\Throwable $e) {
             return false;
         }
     }
@@ -112,8 +139,8 @@ class Mopt_PayoneBackendSecurity
                     $pluginId
                 );
             }
-        } catch (\Exception $e) {
-            // without the resource only admins get access, see isAllowed()
+        } catch (\Throwable $e) {
+            // without the resource the core "payment" privilege is used, see isAllowed()
         }
     }
 
@@ -126,7 +153,7 @@ class Mopt_PayoneBackendSecurity
     {
         try {
             Shopware()->Container()->get('acl')->deleteResource(self::ACL_RESOURCE);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
         }
     }
 
@@ -165,7 +192,14 @@ class Mopt_PayoneBackendSecurity
         $controller->Front()->Plugins()->ViewRenderer()->setNoRender();
         $response = $controller->Response();
         $response->setHttpResponseCode(403);
-        $response->setHeader('Content-Type', 'application/json', true);
-        $response->setBody(json_encode(['status' => 'error', 'success' => false, 'message' => 'Forbidden']));
+        if ($controller->Request()->isXmlHttpRequest()) {
+            $response->setHeader('Content-Type', 'application/json', true);
+            $response->setBody(json_encode(['status' => 'error', 'success' => false, 'message' => 'Forbidden']));
+            return;
+        }
+        $response->setHeader('Content-Type', 'text/html; charset=utf-8', true);
+        $response->setBody('<p style="font-family:sans-serif;padding:20px">'
+            . 'Keine Berechtigung f&uuml;r das PAYONE Kontrollzentrum. Ben&ouml;tigt wird das Recht '
+            . '&quot;moptpayone&quot; oder &quot;payment&quot; in der Benutzerrolle.</p>');
     }
 }
